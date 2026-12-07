@@ -53,3 +53,31 @@ rsconnect/
 src/*.o
 src/*.so
 src/*.dll
+
+# R Markdown / knitr intermediate output
+*.tex
+*.log
+*.aux
+*.out
+*_files/
+
+# renv (keep renv.lock, ignore the local library)
+renv/library/
+renv/staging/
+renv/local/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+.TemporaryItems
+.DocumentRevisions-V100
+Icon?
+
+# Editors
+.vscode/
+.idea/
