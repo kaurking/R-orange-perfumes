@@ -1,0 +1,564 @@
+---
+title: "Apelsininoodid Fragrantica parfüümides aastatel 2000–2024"
+author: "Kaur Kingsepp"
+date: "Detsember 2026"
+lang: et
+fontsize: 11pt
+geometry: margin=2.5cm
+output:
+  pdf_document:
+    number_sections: true
+    fig_caption: true
+header-includes:
+  - \usepackage{float}
+  - \floatplacement{figure}{H}
+  - \floatplacement{table}{H}
+  - \usepackage{booktabs}
+  - \usepackage[labelsep=period]{caption}
+---
+
+```{r seadistus, include = FALSE}
+# PDF-is on ainult tekst, tabelid ja joonised, kood on siin failis
+# (kui koodi on vaja ka PDF-is näidata, siis echo = TRUE)
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.width = 6.5, fig.height = 3.6, fig.align = "center",
+                      out.width = "90%",
+                      dev = "pdf", dev.args = list(encoding = "CP1257"))
+
+# PROBLEEM - joonistel ei tulnud täht "š" välja (nt patšuli).
+# cairo_pdf oleks aidanud, aga Macis on selle jaoks vaja XQuartzi.
+# Lõpuks töötas see, et panin pdf-ile kodeeringu CP1257, seal on kõik eesti tähed olemas.
+
+library(readr)
+library(dplyr)
+library(tidyr)
+library(stringr)
+library(ggplot2)
+library(knitr)
+
+# et komakohad oleks komaga, mitte punktiga
+options(OutDec = ",")
+```
+
+```{r funktsioonid}
+# --- Enda funktsioonid ----
+
+# Arv kujule: 1981.5 -> "1 981,5"
+# tuhandete vahel on tühik, mis ei lase arvul tekstis kahele reale minna ( )
+arv <- function(x, kohti = 0) {
+  format(round(x, kohti), nsmall = kohti, big.mark = " ",
+         decimal.mark = ",", trim = TRUE)
+}
+
+# Osakaal protsendiks, nt 0.1234 -> "12,3%"
+protsent <- function(x, kohti = 1) {
+  paste0(arv(x * 100, kohti), "%")
+}
+
+# Kirjeldav statistika ühe arvulise tunnuse kohta, tuleb tabelisse üks rida
+kirjelda <- function(x) {
+  data.frame(n = length(x),
+             keskmine = mean(x),
+             sd = sd(x),
+             mediaan = median(x),
+             min = min(x),
+             max = max(x))
+}
+
+# Kõik apelsini noodid, mis esinootides leidusid (vaatasin need käsitsi üle).
+# Mandariin (mandarin orange), apelsiniõis (orange blossom), apelsinipuu leht jne
+# ei ole siin, sest need ei ole apelsini vili.
+apelsini_noodid <- c("orange", "bitter orange", "blood orange", "sweet orange",
+                     "brazilian orange", "orange peel", "sicilian orange",
+                     "italian orange", "orange oil", "candied orange",
+                     "california orange", "frosted orange",
+                     "sicilian bitter orange", "wild orange", "chinese orange",
+                     "green orange")
+
+# Kas nootide loetelus on apelsin, tagastab TRUE või FALSE.
+# Noodid on loetelus komaga eraldatud ("orange, bergamot, lemon").
+# Noot peab algama rea algusest või koma järelt ja lõppema koma või rea lõpuga,
+# muidu leiaks "orange" ka "mandarin orange" ja "orange blossom" seest.
+on_apelsin <- function(noodid) {
+  muster <- paste0("(^|, )(", paste(apelsini_noodid, collapse = "|"), ")(,|$)")
+  str_detect(noodid, muster)
+}
+
+# Noodi nime korda tegemine pärast seda, kui loetelu on komade kohalt tükeldatud.
+# Vanill on andmetes kahel kujul (vanilla ja vanille), teen need üheks.
+puhasta_noot <- function(noot) {
+  noot <- str_trim(noot)
+  noot[noot == "vanille"] <- "vanilla"
+  return(noot)
+}
+
+# Kõigil joonistel sama kujundus ja samad värvid
+theme_set(theme_bw(base_size = 10) +
+            theme(legend.position = "bottom",
+                  panel.grid.minor = element_blank(),
+                  strip.background = element_rect(fill = "grey92")))
+
+varvid_sihtruhm <- c("Naised" = "#CC79A7", "Mehed" = "#0072B2", "Unisex" = "#009E73")
+varvid_apelsin <- c("Apelsini esinoodiga" = "#E69F00", "Apelsini esinoodita" = "grey75")
+```
+
+```{r sisselugemine}
+# --- Andmete sisselugemine ----
+
+# PROBLEEM - read.csv ja read_csv lugesid faili valesti. Fail on semikooloniga
+# eraldatud, hinnetes on komakoht ja kodeering on Windows-1252
+# (muidu läksid parfümeeride nimed nagu "jérôme" katki).
+# read_csv2 koos õige kodeeringuga töötas.
+toores <- read_csv2("fra_cleaned.csv",
+                    locale = locale(encoding = "windows-1252"),
+                    show_col_types = FALSE)
+
+# esimese ülevaate tegin konsoolis
+# head(toores), names(toores), summary(toores)
+
+# need arvud lähevad teksti
+toores_ridu <- nrow(toores)
+toores_veerge <- ncol(toores)
+aasta_puudu <- sum(is.na(toores$Year))
+aasta_vanem <- sum(toores$Year < 2000, na.rm = TRUE)
+```
+
+```{r ettevalmistus}
+# --- Andmete ettevalmistus ----
+
+# jätan alles vajalikud veerud ja panen neile eestikeelsed nimed
+parfyymid <- toores |>
+  select(kaubamark = Brand, sihtruhm = Gender, hinne = `Rating Value`,
+         hinnangute_arv = `Rating Count`, aasta = Year,
+         esinoodid = Top, sydamenoodid = Middle, pohinoodid = Base)
+
+# igale parfüümile oma number, seda läheb hiljem nootide lugemisel vaja
+parfyymid$id <- 1:nrow(parfyymid)
+
+# tüübid korda
+parfyymid$hinnangute_arv <- as.integer(parfyymid$hinnangute_arv)
+parfyymid$aasta <- as.integer(parfyymid$aasta)
+parfyymid$sihtruhm <- factor(parfyymid$sihtruhm,
+                             levels = c("women", "men", "unisex"),
+                             labels = c("Naised", "Mehed", "Unisex"))
+
+# kaubamärgid on kujul "jean-paul-gaultier", teisendus kujule "Jean Paul Gaultier"
+parfyymid$kaubamark <- str_replace_all(parfyymid$kaubamark, "-", " ")
+parfyymid$kaubamark <- str_to_title(parfyymid$kaubamark)
+
+# alles jäävad ainult aastatel 2000-2024 ilmunud parfüümid
+andmed <- parfyymid |>
+  filter(!is.na(aasta), aasta >= 2000, aasta <= 2024)
+
+# viieaastased perioodid
+andmed$periood <- cut(andmed$aasta,
+                      breaks = c(1999, 2004, 2009, 2014, 2019, 2024),
+                      labels = c("2000–2004", "2005–2009", "2010–2014",
+                                 "2015–2019", "2020–2024"))
+
+# kas esinootides on apelsin (TRUE/FALSE)
+andmed$apelsin <- on_apelsin(andmed$esinoodid)
+
+# sama asi tekstina, et joonise legendis oleks ilus nimi
+andmed$apelsin_ruhm <- ifelse(andmed$apelsin, "Apelsini esinoodiga",
+                              "Apelsini esinoodita")
+andmed$apelsin_ruhm <- factor(andmed$apelsin_ruhm,
+                              levels = c("Apelsini esinoodiga", "Apelsini esinoodita"))
+
+# ainult apelsini esinoodiga parfüümid
+apelsinid <- andmed[andmed$apelsin, ]
+
+n_andmed <- nrow(andmed)
+n_apelsin <- nrow(apelsinid)
+min_hinnanguid <- min(andmed$hinnangute_arv)
+```
+
+# Sissejuhatus
+
+Apelsin on parfümeerias üks levinumaid tsitruselisi esinoote. See annab lõhnale esimestel minutitel värske ja magusa alguse. Selle töö eesmärk on uurida, kui levinud on apelsin parfüümide esinoodina, milliste südame- ja põhinootidega seda kombineeritakse ning kas apelsini esinoodiga parfüümide kasutajahinnangud erinevad teistest parfüümidest.
+
+Töös otsitakse vastuseid neljale küsimusele:
+
+1.  Kuidas erineb apelsini esinoodiga parfüümide osakaal naistele ja meestele turundatud ning unisex-parfüümide seas viieaastaste perioodide kaupa?
+2.  Millised südamenoodid ja põhinoodid esinevad apelsini esinoodiga parfüümides kõige sagedamini ja kuidas erinevad levinumad kooslused sihtrühmade vahel?
+3.  Kuidas erineb keskmise kasutajahinde jaotus apelsini esinoodiga ja apelsini esinoodita parfüümidel sama sihtrühma piires?
+4.  Kuidas erinevad apelsini esinoodiga parfüümide kasutajahinnangud sõltuvalt sellest, kas südamenootides on apelsiniõis või neroli?
+
+Analüüs on kirjeldav ning järeldused kehtivad Fragrantica veebilehel olevate parfüümide ja seal antud hinnangute kohta, mitte kogu parfüümituru kohta.
+
+# Andmestiku kirjeldus
+
+## Andmete päritolu
+
+Andmestik on pärit Kaggle'ist (kasutaja Olga G. - miufana1, *Fragrantica.com Fragrance Dataset*) ja põhineb parfüümiveebilehe Fragrantica andmebaasil. Iga rida kirjeldab üht parfüümi. Algandmestikus on `r arv(toores_ridu)` parfüümi ja `r toores_veerge` tunnust. Kõigil parfüümidel on vähemalt `r min_hinnanguid` kasutajahinnangut.
+
+## Kasutatud tunnused
+
+Analüüsis on kasutatud järgmisi tunnuseid (Tabel \ref{tab:tunnused}).
+
+```{r tunnuste-tabel}
+tunnused <- data.frame(
+  Tunnus = c("Sihtrühm", "Kaubamärk", "Keskmine hinne", "Hinnangute arv",
+             "Ilmumisaasta", "Esinoodid, südamenoodid, põhinoodid"),
+  Tüüp = c("nominaalne", "nominaalne", "pidev", "diskreetne", "aeg", "tekst"),
+  Kirjeldus = c("naistele, meestele või unisex",
+                "parfüümi tootja",
+                "kasutajate hinnete keskmine skaalal 1–5",
+                "mitu kasutajat on parfüümi hinnanud",
+                "parfüümi ilmumise aasta",
+                "komaga eraldatud nootide loetelud")
+)
+
+kable(tunnused, format = "latex", booktabs = TRUE,
+      caption = "\\label{tab:tunnused}Analüüsis kasutatud tunnused")
+```
+
+Iga kasutaja hindab parfüümi skaalal 1–5 ning andmestikus on nende hinnete keskmine (näiteks 4,24). Seetõttu käsitletakse keskmist hinnet pideva tunnusena. Parfüümi lõhna kompositsioon koosneb kolmest kihist. Esinoodid on tunda kohe pärast parfüümi kasutamist, südamenoodid moodustavad lõhna keskosa ja iseloomu ning põhinoodid püsivad mitmeid tunde.
+
+## Andmete puhastamine
+
+Ilmumisaasta puudub `r arv(aasta_puudu)` parfüümil ja `r arv(aasta_vanem)` parfüümi on ilmunud enne 2000. aastat. Need jäeti analüüsist välja. Alles jäi `r arv(n_andmed)` aastatel 2000–2024 ilmunud parfüümi. Kaubamärgid on algandmetes kujul `jean-paul-gaultier`, need teisendati loetavale kujule (Jean Paul Gaultier). Põhinootides on vanill kirjas nii kujul *vanilla* kui ka *vanille*, need loeti üheks noodiks.
+
+Apelsini esinoodiga parfüümiks loeti parfüüm, mille esinootide hulgas on apelsin ükskõik millisel kujul, näiteks *orange*, *bitter orange* (kibe apelsin), *blood orange* (veriapelsin), *sweet orange*, *orange peel* (apelsinikoor) või päritoluga apelsin (nt *sicilian orange*). Välja jäeti mandariin (*mandarin orange*), mis pole uuritav, ning apelsiniõis (*orange blossom*), mis on lillenoot. Tabelis \ref{tab:apelsininoodid} on toodud levinumad sellisel viisil leitud noodid.
+
+```{r apelsininootide-tabel}
+# millised apelsini noodid leiti ja mitmes parfüümis
+apelsini_tabel <- apelsinid |>
+  select(id, noot = esinoodid) |>
+  separate_rows(noot, sep = ",") |>   # iga noot eraldi reale
+  mutate(noot = puhasta_noot(noot)) |>
+  filter(noot %in% apelsini_noodid) |>
+  distinct() |>   # kui noot on ühes parfüümis kaks korda, siis lugeda ühe korra
+  group_by(noot) |>
+  summarise(n = n()) |>
+  arrange(desc(n))
+
+kable(head(apelsini_tabel, 6), format = "latex", booktabs = TRUE,
+      col.names = c("Noot", "Parfüümide arv"),
+      format.args = list(big.mark = " "),
+      caption = "\\label{tab:apelsininoodid}Levinumad apelsininoodid esinootides")
+```
+
+Selle määratluse järgi on apelsin esinoodiks `r arv(n_apelsin)` parfüümil ehk `r protsent(n_apelsin / n_andmed)` kõigist aastatel 2000–2024 ilmunud parfüümidest.
+
+## Kirjeldav statistika
+
+Tabelis \ref{tab:sihtruhmad} on parfüümide jaotus sihtrühmade kaupa. Kõige rohkem on naistele mõeldud parfüüme, meeste parfüüme on kõige vähem. Apelsini esinoodiga parfüümide osakaal sihtrühmade kaupa on sarnane kõikide parfüümide jaotusele.
+
+```{r sihtruhmade-tabel}
+# sagedustabel sihtrühmade kaupa, kõik parfüümid ja apelsiniga parfüümid
+sihtruhmad <- andmed |>
+  group_by(sihtruhm) |>
+  summarise(koik = n(), apelsiniga = sum(apelsin))
+
+sihtruhmad$koik_osakaal <- protsent(sihtruhmad$koik / sum(sihtruhmad$koik))
+sihtruhmad$ap_osakaal <- protsent(sihtruhmad$apelsiniga / sum(sihtruhmad$apelsiniga))
+
+# veerud õigesse järjekorda
+sihtruhmad <- sihtruhmad[, c("sihtruhm", "koik", "koik_osakaal",
+                             "apelsiniga", "ap_osakaal")]
+
+kable(sihtruhmad, format = "latex", booktabs = TRUE, align = "lrrrr",
+      col.names = c("Sihtrühm", "Parfüüme", "Osakaal",
+                    "Apelsini esinoodiga", "Osakaal apelsininootidest"),
+      format.args = list(big.mark = " "),
+      caption = "\\label{tab:sihtruhmad}Parfüümide jaotus sihtrühmade kaupa")
+```
+
+Tabelis \ref{tab:kirjeldav} on kahe arvtunnuse kirjeldav statistika. Keskmine hinne on üsna kitsas vahemikus, pooled parfüümid on saanud hinde vahemikus `r arv(quantile(andmed$hinne, 0.25), 2)`–`r arv(quantile(andmed$hinne, 0.75), 2)`. Hinnangute arvu jaotus on aga väga ebasümmeetriline. Mõnel populaarsel parfüümil on kümneid tuhandeid hinnanguid, mistõttu on keskmine mitu korda suurem kui mediaan.
+
+```{r kirjeldav-tabel}
+# mõlema arvulise tunnuse statistika, rbind paneb read üksteise alla
+kirjeldav <- rbind(kirjelda(andmed$hinne), kirjelda(andmed$hinnangute_arv))
+kirjeldav <- cbind(tunnus = c("Keskmine hinne", "Hinnangute arv"), kirjeldav)
+
+kable(kirjeldav, format = "latex", booktabs = TRUE, align = "lrrrrrr",
+      digits = 2, format.args = list(big.mark = " "),
+      col.names = c("Tunnus", "n", "Keskmine", "Standardhälve", "Mediaan",
+                    "Miinimum", "Maksimum"),
+      caption = "\\label{tab:kirjeldav}Keskmise hinde ja hinnangute arvu kirjeldav statistika")
+```
+
+Joonisel \ref{fig:hinded} on keskmise hinde jaotus. Jaotus on ühe tipuga ja vasakult poolt pikem. Enamik parfüüme on saanud hinde 3,5 ja 4,5 vahel ning väga madalaid hindeid on vähe.
+
+```{r hinded, fig.cap = "Parfüümide keskmise hinde jaotus", fig.height = 3}
+ggplot(andmed, aes(x = hinne)) +
+  geom_histogram(binwidth = 0.05, fill = "grey35", colour = "white",
+                 linewidth = 0.1) +
+  labs(x = "Keskmine hinne (skaala 1–5)", y = "Parfüümide arv")
+```
+
+Joonisel \ref{fig:aastad} on parfüümide arv ilmumisaasta ja sihtrühma kaupa. Parfüümide arv kasvas kuni 2010. aastate lõpuni, unisex-parfüümide arv kasvas eriti kiiresti, ning ületas 2010. aastate alguses meeste ja 2010. aastate teisel poolel ka naiste parfüümide arvu. Viimaste aastate langus on tõenäoliselt tingitud sellest, et uued parfüümid pole veel jõudnud piisavalt hinnanguid koguda, et andmestikku jõuda.
+
+```{r aastad, fig.cap = "Parfüümide arv ilmumisaasta ja sihtrühma kaupa"}
+aastad <- andmed |>
+  group_by(aasta, sihtruhm) |>
+  summarise(n = n())
+
+ggplot(aastad, aes(x = aasta, y = n, colour = sihtruhm)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 1) +
+  scale_colour_manual(values = varvid_sihtruhm) +
+  labs(x = "Ilmumisaasta", y = "Parfüümide arv", colour = "Sihtrühm")
+```
+
+# Apelsini esinoodi osakaal sihtrühmade ja perioodide kaupa
+
+```{r osakaal-arvutus}
+# iga perioodi ja sihtrühma kohta kõik parfüümid, apelsiniga parfüümid ja osakaal
+osakaal <- andmed |>
+  group_by(periood, sihtruhm) |>
+  summarise(koik = n(), apelsiniga = sum(apelsin))
+osakaal$osakaal <- osakaal$apelsiniga / osakaal$koik
+
+# sama ilma sihtrühmadeta, seda on teksti jaoks vaja
+osakaal_kokku <- andmed |>
+  group_by(periood) |>
+  summarise(koik = n(), apelsiniga = sum(apelsin))
+osakaal_kokku$osakaal <- osakaal_kokku$apelsiniga / osakaal_kokku$koik
+```
+
+Joonisel \ref{fig:osakaal} on apelsini esinoodiga parfüümide osakaal viieaastaste perioodide ja sihtrühmade kaupa. Tabelis \ref{tab:osakaal} on samad osakaalud koos parfüümide arvuga.
+
+```{r osakaal, fig.cap = "Apelsini esinoodiga parfüümide osakaal perioodide ja sihtrühmade kaupa"}
+ggplot(osakaal, aes(x = periood, y = osakaal, colour = sihtruhm,
+                    group = sihtruhm)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2) +
+  scale_colour_manual(values = varvid_sihtruhm) +
+  scale_y_continuous(labels = scales::label_percent(accuracy = 1),
+                     limits = c(0, NA)) +
+  labs(x = "Ilmumise periood", y = "Osakaal sihtrühma parfüümidest",
+       colour = "Sihtrühm")
+```
+
+```{r osakaal-tabel}
+# lahtrisse tuleb nt "13,6% (88)", siis pivot_wider teeb sihtrühmadest veerud
+osakaal_tabel <- osakaal |>
+  mutate(lahter = paste0(protsent(osakaal), " (", apelsiniga, ")")) |>
+  select(periood, sihtruhm, lahter) |>
+  pivot_wider(names_from = sihtruhm, values_from = lahter)
+
+kable(osakaal_tabel, format = "latex", booktabs = TRUE, align = "lrrr",
+      col.names = c("Periood", "Naised", "Mehed", "Unisex"),
+      caption = "\\label{tab:osakaal}Apelsini esinoodiga parfüümide osakaal sihtrühma parfüümidest, sulgudes apelsini esinoodiga parfüümide arv")
+```
+
+Apelsini esinoodi osakaal on aja jooksul vähenenud. Perioodil 2000–2004 oli apelsin esinoodiks `r protsent(osakaal_kokku$osakaal[1])` parfüümidest, perioodil 2020–2024 aga `r protsent(osakaal_kokku$osakaal[5])`. Langus toimus peamiselt 2010. aastate alguses, pärast seda on osakaal püsinud üsna stabiilsena.
+
+Kõigil perioodidel on apelsini esinoot kõige levinum unisex-parfüümides. Naiste ja meeste parfüümide osakaalud on omavahel sarnased. Absoluutarvudes on apelsini esinoodiga unisex-parfüümide arv kasvanud mitu korda, kuid see peegeldab eelkõige unisex-parfüümide üldist kasvu (Joonis \ref{fig:aastad}). Tuleb arvestada, et esimestel perioodidel on meeste ja unisex-parfüüme vähe, mistõttu on nende osakaalud ebatäpsemad. Viimane periood on samuti mittetäielik, kuna 2023. ja 2024. aastal ilmunud parfüüme on andmestikus vähem.
+
+```{r kaubamargid}
+# millistel kaubamärkidel on kõige rohkem apelsini esinoodiga parfüüme
+top_margid <- apelsinid |>
+  group_by(kaubamark) |>
+  summarise(n = n()) |>
+  arrange(desc(n)) |>
+  head(5)
+```
+
+Kõige rohkem apelsini esinoodiga parfüüme on kaubamärkidel `r paste(top_margid$kaubamark[1:4], collapse = ", ")` ja `r top_margid$kaubamark[5]` (vastavalt `r paste(top_margid$n[1:4], collapse = ", ")` ja `r top_margid$n[5]`). Nende seas on nii luksusbrände kui ka massturu tootjaid, seega pole apelsin kui lõhnakontseptsioon seotud ühe hinnaklassiga. Eeterlike õlide kvaliteeti ei uuritud.
+
+# Apelsiniga kombineeritud südame- ja põhinoodid
+
+```{r noodid-arvutus}
+# Nootide eestikeelsed nimed joonistele.
+# PROBLEEM - "ylang-ylang" sidekriips tuli joonisel pika miinusena (ilang−ilang).
+# Panin sidekriipsu asemele pehme poolitusmärgi (­), see näeb välja
+# nagu tavaline sidekriips.
+noodid_et <- c(
+  "jasmine" = "jasmiin", "rose" = "roos", "orange blossom" = "apelsiniõis",
+  "lily-of-the-valley" = "maikelluke", "ylang-ylang" = "ilang­ilang",
+  "geranium" = "geraanium", "violet" = "kannike", "neroli" = "neroli",
+  "lavender" = "lavendel", "magnolia" = "magnoolia", "iris" = "iiris",
+  "freesia" = "freesia", "tuberose" = "tuberoos", "cinnamon" = "kaneel",
+  "musk" = "muskus", "vanilla" = "vanill", "sandalwood" = "sandlipuu",
+  "amber" = "merevaik", "patchouli" = "patšuli", "cedar" = "seeder",
+  "vetiver" = "vetiver", "tonka bean" = "tonkaoa",
+  "white musk" = "valge muskus", "oakmoss" = "tammesammal",
+  "benzoin" = "bensoe", "leather" = "nahk", "ambergris" = "ambra"
+)
+
+# mitu apelsini esinoodiga parfüümi on igas sihtrühmas (osakaalude jaoks)
+n_sihtruhm <- apelsinid |>
+  group_by(sihtruhm) |>
+  summarise(parfyyme = n())
+
+# südame- ja põhinoodid pikale kujule, igal real on üks parfüüm ja üks noot
+noodid <- apelsinid |>
+  select(id, sihtruhm, sydamenoodid, pohinoodid) |>
+  pivot_longer(cols = c(sydamenoodid, pohinoodid),
+               names_to = "kiht", values_to = "noot") |>
+  separate_rows(noot, sep = ",") |>
+  mutate(noot = puhasta_noot(noot)) |>
+  filter(noot != "") |>
+  distinct()
+
+noodid$kiht <- factor(noodid$kiht, levels = c("sydamenoodid", "pohinoodid"),
+                      labels = c("Südamenoodid", "Põhinoodid"))
+
+# 10 kõige levinumat nooti kummaski kihis
+# (with_ties = FALSE, et viigi korral ei tuleks rohkem kui 10)
+top_noodid <- noodid |>
+  group_by(kiht, noot) |>
+  summarise(n = n()) |>
+  slice_max(n, n = 10, with_ties = FALSE)
+
+top_noodid$osakaal <- top_noodid$n / n_apelsin
+# kui nooti pole tõlgete hulgas, jääb ingliskeelne nimi
+top_noodid$noot_et <- ifelse(top_noodid$noot %in% names(noodid_et),
+                             noodid_et[top_noodid$noot], top_noodid$noot)
+
+# samade nootide osakaal igas sihtrühmas
+noodid_sihtruhm <- noodid |>
+  group_by(kiht, noot, sihtruhm) |>
+  summarise(n = n())
+
+# merge jätab alles ainult need noodid, mis on ka top 10 tabelis
+noodid_sihtruhm <- merge(noodid_sihtruhm, top_noodid[, c("kiht", "noot", "noot_et")],
+                         by = c("kiht", "noot"))
+noodid_sihtruhm <- merge(noodid_sihtruhm, n_sihtruhm, by = "sihtruhm")
+noodid_sihtruhm$osakaal <- noodid_sihtruhm$n / noodid_sihtruhm$parfyyme
+```
+
+Joonisel \ref{fig:noodid} on kümme kõige sagedasemat südamenooti ja põhinooti apelsini esinoodiga parfüümides. Südamenootidest on selgelt levinuim jasmiin (`r protsent(top_noodid$osakaal[top_noodid$noot == "jasmine"], 0)` parfüümidest), järgnevad roos ja apelsiniõis. Seega kombineeritakse apelsini kõige sagedamini valgete lillede ja roosiga. Põhinootidest on levinuimad muskus, vanill, sandlipuu, merevaik ja patšuli.
+
+```{r noodid, fig.cap = "Levinumad südame- ja põhinoodid apelsini esinoodiga parfüümides", fig.height = 3.8}
+ggplot(top_noodid, aes(x = osakaal, y = reorder(noot_et, osakaal))) +
+  geom_col(fill = "#E69F00") +
+  facet_wrap(~ kiht, scales = "free_y") +
+  scale_x_continuous(labels = scales::label_percent(accuracy = 1)) +
+  labs(x = "Osakaal apelsini esinoodiga parfüümidest", y = NULL)
+```
+
+Joonisel \ref{fig:noodid-sihtruhm} on samade nootide osakaalud sihtrühmade kaupa. Erinevused sihtrühmade vahel on suured. Naiste parfüümides on apelsin sageli koos lillenootidega (jasmiin, roos, apelsiniõis, maikelluke) ning põhinootides on palju muskust ja vanilli. Meeste parfüümides on apelsini kõrval tüüpilised lavendel ja geraanium ning põhinootidest vetiver, seeder ja patšuli. Unisex-parfüümid jäävad enamasti nende kahe vahele. Neroli on erandina pigem meeste ja unisex-parfüümide noot.
+
+```{r noodid-sihtruhm, fig.cap = "Levinumate nootide osakaal apelsini esinoodiga parfüümides sihtrühmade kaupa", fig.height = 4.2}
+ggplot(noodid_sihtruhm,
+       aes(x = sihtruhm, y = reorder(noot_et, osakaal), fill = osakaal)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = protsent(osakaal, 0)), size = 2.8) +
+  facet_wrap(~ kiht, scales = "free_y") +
+  scale_fill_gradient(low = "#FFF5E6", high = "#E69F00") +
+  labs(x = NULL, y = NULL) +
+  guides(fill = "none") +  # protsendid on lahtrites kirjas, legendi pole vaja
+  theme(panel.grid = element_blank())
+```
+
+# Kasutajahinnangud apelsini esinoodiga ja esinoodita parfüümidel
+
+```{r hinnangud-arvutus}
+# hinnete võrdlemiseks ainult parfüümid, millel on vähemalt 50 hinnangut,
+# sest väheste hinnangute korral on keskmine liiga juhuslik
+hinnangute_piir <- 50
+hinnatud <- andmed[andmed$hinnangute_arv >= hinnangute_piir, ]
+```
+
+Hinnete võrdlemisel kasutati ainult parfüüme, millel on vähemalt `r hinnangute_piir` hinnangut, sest väheste hinnangute korral sõltub keskmine hinne liiga palju üksikutest hindajatest. Selliseid parfüüme on `r arv(nrow(hinnatud))` ehk `r protsent(nrow(hinnatud) / n_andmed, 1)` analüüsitud parfüümidest.
+
+Joonisel \ref{fig:hinne-apelsin} on keskmise hinde jaotus sihtrühmade kaupa, eraldi apelsini esinoodiga ja apelsini esinoodita parfüümidel. Karbi alumine ja ülemine serv on alumine ja ülemine kvartiil, joon karbis on mediaan ning punktid on erindid.
+
+```{r hinne-apelsin, fig.cap = "Keskmise hinde jaotus sihtrühmade kaupa apelsini esinoodiga ja esinoodita parfüümidel (vähemalt 50 hinnangut)"}
+ggplot(hinnatud, aes(x = sihtruhm, y = hinne, fill = apelsin_ruhm)) +
+  geom_boxplot(outlier.size = 0.6, outlier.alpha = 0.4) +
+  scale_fill_manual(values = varvid_apelsin) +
+  labs(x = "Sihtrühm", y = "Keskmine hinne", fill = NULL)
+```
+
+```{r hinne-apelsin-tabel}
+# statistika eraldi apelsiniga ja apelsinita parfüümidele
+ap <- hinnatud |>
+  filter(apelsin == TRUE) |>
+  group_by(sihtruhm) |>
+  summarise(n = n(), keskmine = mean(hinne), mediaan = median(hinne))
+
+muu <- hinnatud |>
+  filter(apelsin == FALSE) |>
+  group_by(sihtruhm) |>
+  summarise(n = n(), keskmine = mean(hinne), mediaan = median(hinne))
+
+# panen need kõrvuti, et saaks vahet arvutada
+hinne_vordlus <- merge(ap, muu, by = "sihtruhm", suffixes = c("_ap", "_muu"))
+hinne_vordlus$vahe <- hinne_vordlus$keskmine_ap - hinne_vordlus$keskmine_muu
+
+# merge pani read tähestiku järjekorda, panen tagasi Naised, Mehed, Unisex
+hinne_vordlus <- hinne_vordlus[order(hinne_vordlus$sihtruhm), ]
+
+kable(hinne_vordlus[, c("sihtruhm", "n_ap", "n_muu", "mediaan_ap",
+                        "mediaan_muu", "vahe")],
+      format = "latex", booktabs = TRUE, align = "lrrrrr", row.names = FALSE,
+      digits = c(0, 0, 0, 2, 2, 3), format.args = list(big.mark = " "),
+      col.names = c("Sihtrühm", "n (apelsiniga)", "n (apelsinita)",
+                    "Mediaan (apelsiniga)", "Mediaan (apelsinita)",
+                    "Keskmiste vahe"),
+      caption = "\\label{tab:hinne-apelsin}Keskmise hinde võrdlus apelsini esinoodiga ja esinoodita parfüümidel")
+```
+
+Jooniselt ja tabelist \ref{tab:hinne-apelsin} on näha, et sama sihtrühma piires on apelsini esinoodiga ja esinoodita parfüümide hinded praktiliselt samad. Mediaanid erinevad kõige rohkem `r arv(max(abs(hinne_vordlus$mediaan_ap - hinne_vordlus$mediaan_muu)), 2)` ja keskmised kõige rohkem `r arv(max(abs(hinne_vordlus$vahe)), 2)` punkti võrra. Märgatavam on erinevus sihtrühmade vahel, naiste parfüümid on saanud keskmiselt madalamaid hindeid kui meeste ja unisex-parfüümid. Seega apelsini esinoot iseenesest parfüümi hinnet ei mõjuta.
+
+# Apelsiniõis ja neroli südamenootides
+
+```{r oied-arvutus}
+# Apelsiniõis ja neroli tulevad mõlemad kibeda apelsini õitest.
+# Neroli on auruga destilleeritud õli, apelsiniõis on õite absoluut.
+
+# apelsini esinoodiga parfüümid, millel on vähemalt 50 hinnangut
+oied <- apelsinid[apelsinid$hinnangute_arv >= hinnangute_piir, ]
+
+# kas südamenootides on apelsiniõis ja kas on neroli
+oied$on_oied <- str_detect(oied$sydamenoodid, "orange blossom")
+oied$on_neroli <- str_detect(oied$sydamenoodid, "neroli")
+
+# neli rühma, viimane rida kirjutab üle need, kus on mõlemad
+oied$oie_ruhm <- "Kumbki puudub"
+oied$oie_ruhm[oied$on_oied] <- "Ainult apelsiniõis"
+oied$oie_ruhm[oied$on_neroli] <- "Ainult neroli"
+oied$oie_ruhm[oied$on_oied & oied$on_neroli] <- "Mõlemad"
+oied$oie_ruhm <- factor(oied$oie_ruhm,
+                        levels = c("Ainult apelsiniõis", "Ainult neroli",
+                                   "Mõlemad", "Kumbki puudub"))
+
+# rühmade suurused joonise siltidele, nt "Ainult neroli (n = 50)"
+oie_n <- table(oied$oie_ruhm)
+oie_sildid <- paste0(names(oie_n), "\n(n = ", oie_n, ")")
+names(oie_sildid) <- names(oie_n)
+```
+
+Apelsiniõis (*orange blossom*) ja neroli on mõlemad saadud kibeda apelsini õitest, kuid erinevatel viisidel. Neroli on auruga destilleeritud õli ja on värskem ning rohelisem, apelsiniõie noot on magusam ja lillelisem. Joonisel \ref{fig:oied} on apelsini esinoodiga parfüümide hinded nelja rühma kaupa vastavalt sellele, kas südamenootides on apelsiniõis, neroli, mõlemad või mittekumbki.
+
+```{r oied, fig.cap = "Apelsini esinoodiga parfüümide keskmine hinne südamenootides oleva apelsiniõie ja neroli järgi (vähemalt 50 hinnangut)"}
+ggplot(oied, aes(x = oie_ruhm, y = hinne)) +
+  geom_boxplot(fill = "#E69F00", outlier.size = 0.6, outlier.alpha = 0.4) +
+  scale_x_discrete(labels = oie_sildid) +
+  labs(x = NULL, y = "Keskmine hinne")
+```
+
+```{r oied-tabel}
+oied_tabel <- oied |>
+  group_by(oie_ruhm) |>
+  summarise(n = n(), keskmine = mean(hinne), sd = sd(hinne),
+            mediaan = median(hinne), min = min(hinne), max = max(hinne))
+
+kable(oied_tabel, format = "latex", booktabs = TRUE, align = "lrrrrrr",
+      digits = 2, format.args = list(big.mark = " "),
+      col.names = c("Rühm", "n", "Keskmine", "Standardhälve", "Mediaan",
+                    "Miinimum", "Maksimum"),
+      caption = "\\label{tab:oied}Apelsini esinoodiga parfüümide keskmise hinde kirjeldav statistika rühmade kaupa")
+```
+
+Enamikus apelsini esinoodiga parfüümides ei ole südamenootides ei apelsiniõit ega nerolit. Apelsiniõis on südamenootides umbes kaks korda sagedamini kui neroli ning mõlemad koos esinevad harva. Rühmade mediaanid on peaaegu võrdsed (Tabel \ref{tab:oied}), seega ei sõltu hinne sellest, kas apelsinile on lisatud apelsiniõis või neroli. Rühma „Mõlemad“ madalama keskmise ja suurema standardhälbe põhjustavad mõned väga madala hindega parfüümid (Joonis \ref{fig:oied}). Rühm on väike, mistõttu üksikud erindid mõjutavad keskmist tugevalt, mediaani aga mitte.
+
+# Kokkuvõte
+
+Töös uuriti apelsini kui esinoodi levikut Fragrantica andmebaasi parfüümides aastatel 2000–2024. Apelsin on esinoodiks `r protsent(n_apelsin / n_andmed)` parfüümidest. Peamised tulemused on järgnevad:
+
+1.  Apelsini esinoodiga parfüümide osakaal on vähenenud umbes `r protsent(osakaal_kokku$osakaal[1], 0)`-lt perioodil 2000–2004 umbes `r protsent(osakaal_kokku$osakaal[5], 0)`-ni perioodil 2020–2024. Kõigil perioodidel on apelsin kõige levinum unisex-parfüümides, naiste ja meeste parfüümides on osakaal sarnane.
+2.  Apelsini kombineeritakse kõige sagedamini jasmiini, roosi ja apelsiniõiega ning põhinootides muskuse, vanilli ja sandlipuuga. Kooslused sõltuvad sihtrühmast, naiste parfüümides on apelsin koos lillenootide ja vanilliga, meeste parfüümides lavendli, geraaniumi ja vetiveriga.
+3.  Sama sihtrühma piires on apelsini esinoodiga ja esinoodita parfüümide hinded praktiliselt võrdsed. Hinded erinevad rohkem sihtrühmade vahel kui apelsini olemasolu järgi.
+4.  Apelsiniõie või neroli olemasolu südamenootides apelsini esinoodiga parfüümide hinnet märgatavalt ei mõjuta.
+
+Tulemuste tõlgendamisel tuleb arvestada, et andmestikus on ainult Fragranticas piisavalt hinnatud parfüümid ning et hinded peegeldavad veebilehe kasutajate maitset.
+
+# Allikad
+
+Olga G. (miufana1). *Fragrantica.com Fragrance Dataset*. Kaggle. <https://www.kaggle.com/datasets/olgagmiufana1/fragrantica-com-fragrance-dataset> (andmed põhinevad veebilehel <https://www.fragrantica.com>).
